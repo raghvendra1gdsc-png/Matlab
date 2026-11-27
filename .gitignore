@@ -1,0 +1,17 @@
+# MATLAB autosave and temporary files
+*.asv
+*.m~
+*.autosave
+*.mex*
+*.slxc
+slprj/
+
+# Batch output artifacts (demo/results/ stays tracked)
+results/*.png
+results/*.pdf
+results/*.eps
+results/*.csv
+
+# OS generated files
+.DS_Store
+Thumbs.db
