@@ -27,21 +27,23 @@ $$
 where $CG$ is the **Coherent Gain** of the applied time window (see Section 2). This ensures that a continuous sinusoid $x(t) = A_0 \cos(2\pi f_0 t + \phi)$ produces a peak of magnitude exactly equal to $A_0$ in engineering units.
 
 ### 1.2 Logarithmic Decibel (dB) Representation
-To identify low-energy higher modes simultaneously with high-amplitude fundamental modes, decibel scaling is computed as:
+To inspect low-energy higher-frequency components alongside high-amplitude fundamental peaks, decibel scaling is computed as:
 
 $$A_{\text{dB}}[k] = 20 \log_{10} \left( \frac{\max(A[k], \epsilon)}{A_{\text{ref}}} \right)$$
 
 where $A_{\text{ref}} = 1.0$ (default engineering unit reference) and $\epsilon = 10^{-12}$ prevents numerical underflow.
 
 ### 1.3 Power Spectral Density (PSD)
-For broadband random vibration analysis, the one-sided Power Spectral Density $S_{xx}[k]$ (in $\text{Units}^2/\text{Hz}$) is computed via the windowed periodogram:
+For broadband random vibration analysis, the one-sided Power Spectral Density $S_{xx}[k]$ (in $\text{Units}^2/\text{Hz}$) is computed via the windowed periodogram using window energy $S_2 = \sum_{n=0}^{N-1} w[n]^2$:
 
 $$
 S_{xx}[k] = \begin{cases}
-\frac{1}{F_s \sum_{n=0}^{N-1} w[n]^2} |X[k]|^2, & k = 0, \frac{N_{\text{fft}}}{2} \\
-\frac{2}{F_s \sum_{n=0}^{N-1} w[n]^2} |X[k]|^2, & 0 < k < \frac{N_{\text{fft}}}{2}
+\frac{1}{F_s \cdot S_2} |X[k]|^2, & k = 0 \text{ or } k = \frac{N_{\text{fft}}}{2} \text{ (if } N_{\text{fft}} \text{ is even)} \\
+\frac{2}{F_s \cdot S_2} |X[k]|^2, & 0 < k < \frac{N_{\text{fft}}}{2}
 \end{cases}
 $$
+
+At DC ($k = 0$), the residual physical mean is evaluated directly from the detrended record as $A[0] = |\bar{x}'|$ and $S_{xx}[0] = A[0]^2 / F_s$.
 
 ### 1.4 Record-Limited Physical Resolution vs. Zero-Padded Discrete Bin Spacing
 A crucial theoretical distinction exists between the physical frequency resolution and the discrete bin spacing of the zero-padded transform:
@@ -98,9 +100,9 @@ In the provided sample dataset `NonClassical_200Hz`:
 - Channel 3 exhibits a static offset of $\approx -97.4\text{ units}$ (described approximately as $-98.2\text{ units}$).
 - Channel 4 exhibits a static offset of $\approx -90.8\text{ units}$ (described approximately as $-94.7\text{ units}$).
 
-If unprocessed, the DC spike at $0\text{ Hz}$ has magnitude $A[0] \approx 380\text{ units}$, which completely dwarfs the dynamic modal response (whose peak amplitudes are $\approx 0.5 - 3.0\text{ units}$) by over $40 - 60\text{ dB}$. 
+If unprocessed, the DC spike at $0\text{ Hz}$ has magnitude $A[0] \approx 380\text{ units}$, which completely dwarfs the dynamic spectral response (whose peak amplitudes are $\approx 0.5 - 3.0\text{ units}$) by over $40 - 58\text{ dB}$, and windowing before DC removal smears DC energy into neighboring low-frequency bins.
 
-The application provides:
+The application therefore applies detrending **prior to windowing**:
 1. **Mean Subtraction:**
    $$x'[n] = x[n] - \frac{1}{N}\sum_{i=0}^{N-1} x[i]$$
 2. **Linear Detrending:**
@@ -108,27 +110,34 @@ The application provides:
 
 ---
 
-## 4. Modal Parameter Extraction & Peak Picking
+## 4. Spectral Peak Extraction & Bandwidth Estimation
 
-### 4.1 Sub-Bin Parabolic Interpolation
-Because the FFT produces discrete frequency bins with spacing $\Delta f = \frac{F_s}{N_{\text{fft}}}$, a physical resonant mode rarely falls exactly on a bin center. To avoid bin quantization error, the three spectral values around local maximum bin $k$ ($\alpha = A[k-1]$, $\beta = A[k]$, $\gamma = A[k+1]$) are fitted to a parabola:
+### 4.1 Sub-Bin Parabolic Interpolation (with Flat-Top Guard)
+Because the FFT produces discrete frequency bins with spacing $\Delta f = \frac{F_s}{N_{\text{fft}}}$, a narrowband spectral peak rarely falls exactly on a bin center. To reduce bin quantization error, the three spectral values around local maximum bin $k$ ($\alpha = A[k-1]$, $\beta = A[k]$, $\gamma = A[k+1]$) are fitted to a parabola:
 
 $$\delta = \frac{1}{2} \frac{\alpha - \gamma}{\alpha - 2\beta + \gamma}, \quad \delta \in [-1, 1]$$
 
-The refined modal frequency and peak amplitude are:
+The refined peak frequency is:
 
 $$f_{\text{peak}} = (k + \delta) \cdot \Delta f$$
+
+For standard windows (Hann, Hamming, Blackman), parabolic amplitude correction compensates scallop loss:
+
 $$A_{\text{peak}} = \beta - \frac{1}{4}(\alpha - \gamma)\delta$$
 
-### 4.2 Modal Damping Ratio Estimation ($\zeta$)
-For each isolated resonant peak, the **half-power bandwidth method (3-dB drop)** is applied:
+When adjacent bins lie within $2\%$ of the peak height (such as the flat passband of the Flat Top window, whose intrinsic scallop loss is already $<0.01\text{ dB}$), `SignalProcessor.findProminentPeaks` bypasses parabolic amplitude extrapolation to avoid artificial overshoot.
+
+### 4.2 Half-Power Bandwidth Estimate ($\zeta_{\text{eff}}$) & Interpretation Caveat
+For each isolated spectral peak, the **half-power bandwidth method (3-dB drop)** is evaluated:
 
 $$A_{\text{half}} = \frac{A_{\text{peak}}}{\sqrt{2}} \approx 0.7071 \cdot A_{\text{peak}}$$
 
-Denoting $f_a$ and $f_b$ as the frequencies on either side of the resonance where the amplitude falls to $A_{\text{half}}$:
+Denoting $f_a$ and $f_b$ as the linearly interpolated frequencies on either side of the peak where the amplitude drops to $A_{\text{half}}$:
 
 $$\Delta f_{3\text{dB}} = f_b - f_a$$
-$$\zeta = \frac{\Delta f_{3\text{dB}}}{2 \cdot f_{\text{peak}}}$$
+$$\zeta_{\text{eff}} = \frac{\Delta f_{3\text{dB}}}{2 \cdot f_{\text{peak}}}$$
+
+> **Engineering Caveat:** Computing $\zeta_{\text{eff}}$ directly from an output-only Fourier amplitude spectrum equals true viscous structural damping $\zeta$ **only** when the system is linear, adjacent modes are well separated, and the unknown excitation spectrum is approximately flat (white/broadband) across the peak bandwidth (or when applied to a calibrated Frequency Response Function). For arbitrary unmeasured excitations, $\zeta_{\text{eff}}$ should be interpreted strictly as an empirical measure of **spectral peak sharpness**.
 
 ### 4.3 Classification as Observed Spectral Peaks
 Unless structural geometry, spatial sensor coordinates, and cross-channel mode shape phase relationships are independently provided and verified, identified spectral maxima are classified strictly as **observed spectral peaks** rather than unverified physical structural mode shapes (such as bending or torsion).
